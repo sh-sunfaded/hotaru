@@ -28,10 +28,11 @@ DEST="$DEST_DIR/hotaru.json"
 # ---- 前提検査 ----
 [[ -f "$LAUNCHER" ]] || { echo "NG: launcherが見当たらない: $LAUNCHER" >&2; exit 1; }
 if [[ ! -x "$LAUNCHER" ]]; then
-  echo "NG: launcherに実行bitが無い（Firefoxがspawnできない）。" >&2
-  echo "    ローカルで: git update-index --chmod=+x native-host/install/hotaru-host.sh && git checkout -- native-host/install/hotaru-host.sh" >&2
-  echo "    または: chmod +x \"$LAUNCHER\"" >&2
-  exit 1
+  # repo経由のpushはgit modeが常に100644になるため、fresh cloneでは実行bitが欠ける。
+  # Firefoxがspawnするのはこの作業コピーそのものなので、ここで self-heal する（冪等）。
+  chmod +x "$LAUNCHER"
+  [[ -x "$LAUNCHER" ]] || { echo "NG: chmod +x に失敗: $LAUNCHER" >&2; exit 1; }
+  echo "launcherに実行bitが無かったので付与しました: $LAUNCHER"
 fi
 [[ -f "$EXT_MANIFEST" ]] || { echo "NG: extension/manifest.json が無い: $EXT_MANIFEST" >&2; exit 1; }
 command -v node >/dev/null || { echo "NG: node が無い（hotaru hostの実行に必要）" >&2; exit 1; }
