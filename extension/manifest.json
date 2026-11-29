@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "hotaru",
+  "version": "0.1.0",
+  "description": "リクエストヘッダー観測橋。Firefoxが送るhttp/httpsリクエストのヘッダーをorigin単位で最新1件ずつメモリに保持し（disk書込なし・browser再起動で消える）、list_captures（値は出さない一覧）とget_capture（origin+ヘッダー名で最新値を返す）の2工具でVibe Workに貸す。Authorization等の採取をdevtoolsの手コピーから置き換えるためのもの。",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "{a4a91560-2cd7-4a30-9906-4f2ad337d974}",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": {
+        "required": ["browsingActivity"]
+      }
+    }
+  },
+  "background": {
+    "scripts": ["guards.js", "background.js"]
+  },
+  "action": {
+    "default_title": "hotaru: クリックでON/OFF切替"
+  },
+  "permissions": ["webRequest", "nativeMessaging"],
+  "host_permissions": ["<all_urls>"],
+  "incognito": "not_allowed",
+  "icons": {
+    "48": "icons/icon.svg",
+    "96": "icons/icon.svg"
+  }
+}

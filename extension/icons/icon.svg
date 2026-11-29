@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <!-- hotaru（蛍）: 夏夜に浮ぶ発光点。暗い夜空に緑がかった光の一粒と、その淡い残像。 -->
+  <rect width="96" height="96" rx="20" fill="#0b1220"/>
+  <circle cx="48" cy="48" r="26" fill="#a3e635" opacity="0.12"/>
+  <circle cx="48" cy="48" r="14" fill="#a3e635" opacity="0.25"/>
+  <circle cx="48" cy="48" r="7" fill="#d9f99d"/>
+  <path d="M48 12c-2 8-4 12-4 18 0 4 2 6 4 8 2-2 4-4 4-8 0-6-2-10-4-18z" fill="#84cc16" opacity="0.55"/>
+  <path d="M48 84c-2-8-4-12-4-18 0-4 2-6 4-8 2 2 4 4 4 8 0 6-2 10-4 18z" fill="#84cc16" opacity="0.55"/>
+</svg>

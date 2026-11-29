@@ -1,0 +1,7 @@
+{
+  "name": "hotaru",
+  "description": "hotaru: Firefoxのリクエストヘッダー観測をVibe MCPに繋ぐnative host",
+  "path": "/replace/me/hotaru/native-host/install/hotaru-host.sh",
+  "type": "stdio",
+  "allowed_extensions": ["{a4a91560-2cd7-4a30-9906-4f2ad337d974}"]
+}
