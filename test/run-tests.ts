@@ -59,6 +59,7 @@ const testConfig = (over: Partial<Config> = {}): Config => {
     auditPath: "/dev/null",
     captureMaxBytes: 65536,
     maxOrigins: 100,
+    keepPerOrigin: 3,
     ...over,
   };
 };
@@ -70,13 +71,13 @@ const createFakeBackend = (): Backend & { seen: string[] } => {
     seen: [],
     listCaptures: async () => ({
       captures: [
-        { origin: "https://api.example.invalid", url: "https://api.example.invalid/v2/users/current", capturedAt: "2026-11-29T00:00:00.000Z", headerNames: ["Authorization", "Cookie"], pairCount: 2 },
-        { origin: "https://www.example.invalid", url: "https://www.example.invalid/", capturedAt: "2026-11-29T00:00:01.000Z", headerNames: ["authorization"], pairCount: 1 },
+        { origin: "https://api.example.invalid", url: "https://api.example.invalid/v2/users/current", requestId: "r1", method: "OPTIONS", type: "xmlhttprequest", capturedAt: "2026-11-29T00:00:00.000Z", sentAt: "2026-11-29T00:00:00.100Z", preflight: true, headerNames: ["Authorization", "Cookie"], pairCount: 2, events: [{ event: "onBeforeRequest", ts: "2026-11-29T00:00:00.000Z" }, { event: "onSendHeaders", ts: "2026-11-29T00:00:00.100Z" }] },
+        { origin: "https://www.example.invalid", url: "https://www.example.invalid/", requestId: "r2", method: "GET", type: "main_frame", capturedAt: "2026-11-29T00:00:01.000Z", sentAt: null, preflight: false, headerNames: [], pairCount: 0, events: [{ event: "onBeforeRequest", ts: "2026-11-29T00:00:01.000Z" }] },
       ],
     }),
-    getCapture: async (origin: string, name: string): Promise<CaptureValue> => {
-      fake.seen.push(`get:${origin}:${name}`);
-      return { origin, url: `https://api.example.invalid/v2/users/current`, capturedAt: "2026-11-29T00:00:00.000Z", name: "Authorization", value: "Bearer SECRETVALUE-MARKER", truncated: false };
+    getCapture: async (origin: string, name: string, nth: number): Promise<CaptureValue> => {
+      fake.seen.push(`get:${origin}:${name}:${nth}`);
+      return { origin, url: `https://api.example.invalid/v2/users/current`, capturedAt: "2026-11-29T00:00:00.000Z", requestId: "r1", method: "GET", preflight: false, name: "Authorization", value: "Bearer SECRETVALUE-MARKER", truncated: false };
     },
   };
   return fake;
@@ -128,26 +129,32 @@ test("backend: captures/list はcmd captures/list・応答検査を通す", asyn
     id,
     ok: true,
     result: {
-      captures: [{ origin: "https://api.example.invalid", url: "https://api.example.invalid/", capturedAt: "2026-11-29T00:00:00.000Z", headerNames: ["Authorization"], pairCount: 1 }],
+      captures: [{ origin: "https://api.example.invalid", url: "https://api.example.invalid/", requestId: "r1", method: "GET", type: "xmlhttprequest", capturedAt: "2026-11-29T00:00:00.000Z", sentAt: "2026-11-29T00:00:00.000Z", preflight: false, headerNames: ["Authorization"], pairCount: 1, events: [{ event: "onBeforeRequest", ts: "2026-11-29T00:00:00.000Z" }] }],
     },
   });
   const r = await p;
   assert.equal(r.captures.length, 1);
   assert.equal(r.captures[0].origin, "https://api.example.invalid");
+  assert.equal(r.captures[0].preflight, false, "新欄（preflight）も検査を通る");
 });
 
-test("backend: captures/get は応答6欄検査を通す", async () => {
-  const b = createAddonBackend(() => {});
-  const p = b.getCapture("https://api.example.invalid", "Authorization");
+test("backend: captures/get は応答9欄検査を通す・nthはcmd引数に乗る", async () => {
+  const sent: Record<string, unknown>[] = [];
+  const b = createAddonBackend((o) => {
+    sent.push(o);
+  });
+  const p = b.getCapture("https://api.example.invalid", "Authorization", 2);
+  assert.equal(expectRecord(expectRecord(sent[0], "req").args, "args").nth, 2, "nthがcmd引数に乗る");
   b.onMessage({
     t: "resp",
     id: 1,
     ok: true,
-    result: { origin: "https://api.example.invalid", url: "https://api.example.invalid/", capturedAt: "2026-11-29T00:00:00.000Z", name: "authorization", value: "Bearer xyz", truncated: false },
+    result: { origin: "https://api.example.invalid", url: "https://api.example.invalid/", capturedAt: "2026-11-29T00:00:00.000Z", requestId: "r9", method: "GET", preflight: false, name: "authorization", value: "Bearer xyz", truncated: false },
   });
   const r = await p;
   assert.equal(r.value, "Bearer xyz");
   assert.equal(r.name, "authorization", "捕捉側の実名を尊重");
+  assert.equal(r.requestId, "r9", "新欄（requestId）も検査を通る");
 });
 
 test("backend: respエラーはreject", async () => {
@@ -162,8 +169,8 @@ test("backend: 応答形不正はfail-closed（truncated欠落・captures無し�
   const b1 = createAddonBackend(() => {});
   const p1 = b1.getCapture("https://api.example.invalid", "Authorization");
   p1.catch(() => {});
-  b1.onMessage({ t: "resp", id: 1, ok: true, result: { origin: "https://api.example.invalid", url: "u", capturedAt: "t", name: "n", value: "v" } }); // truncated無し
-  await assert.rejects(p1, /fail-closed/, "CaptureValue 6欄検査で弾くべき");
+  b1.onMessage({ t: "resp", id: 1, ok: true, result: { origin: "https://api.example.invalid", url: "u", capturedAt: "t", name: "n", value: "v" } }); // truncated無し（新欄も無い）
+  await assert.rejects(p1, /fail-closed/, "CaptureValue 全欄検査で弾くべき");
 
   const b2 = createAddonBackend(() => {});
   const p2 = b2.listCaptures();
@@ -185,6 +192,7 @@ test("config: HOTARU_TOKEN envでOK・既定ポートは8791（rinka 8765と衝�
   assert.equal(c.port, 8791);
   assert.equal(c.captureMaxBytes, 65536);
   assert.equal(c.maxOrigins, 100);
+  assert.equal(c.keepPerOrigin, 3, "v0.2.0のorigin毎保持件数（既定3）");
 });
 
 test("config: 0600トークンファイルをloadTokenが読む", () => {
@@ -222,11 +230,15 @@ test("config: HOTARU_HOSTはlocalhostのみ", () => {
   assert.throws(() => validateEnvironment({ HOTARU_TOKEN: TOKEN, HOTARU_HOST: "0.0.0.0" }, tmp), "0.0.0.0は拒否（露出は自機のみ）");
 });
 
-test("config: HOTARU_CAPTURE_MAX_BYTES / HOTARU_MAX_ORIGINS 範囲検査", () => {
+test("config: HOTARU_CAPTURE_MAX_BYTES / HOTARU_MAX_ORIGINS / HOTARU_KEEP_PER_ORIGIN 範囲検査", () => {
   assert.throws(() => validateEnvironment({ HOTARU_TOKEN: TOKEN, HOTARU_CAPTURE_MAX_BYTES: "0" }, tmp), "1未満は拒否");
   assert.throws(() => validateEnvironment({ HOTARU_TOKEN: TOKEN, HOTARU_MAX_ORIGINS: "1001" }, tmp), "1000超は拒否");
+  assert.throws(() => validateEnvironment({ HOTARU_TOKEN: TOKEN, HOTARU_KEEP_PER_ORIGIN: "0" }, tmp), "keep 0は拒否");
+  assert.throws(() => validateEnvironment({ HOTARU_TOKEN: TOKEN, HOTARU_KEEP_PER_ORIGIN: "101" }, tmp), "keep 101は拒否");
   const c = validateEnvironment({ HOTARU_TOKEN: TOKEN, HOTARU_MAX_ORIGINS: "500" }, tmp);
   assert.equal(c.maxOrigins, 500);
+  const c2 = validateEnvironment({ HOTARU_TOKEN: TOKEN, HOTARU_KEEP_PER_ORIGIN: "5" }, tmp);
+  assert.equal(c2.keepPerOrigin, 5, "1〜100の範囲内は通る");
 });
 
 // ============ 4. audit ============
@@ -289,6 +301,20 @@ test("tools: get_capture の name検査（RFC 7230トークン字種）", async 
   await assert.rejects(() => callTool("get_capture", { origin: "https://example.com" }, deps), /name/, "name欠落は拒否");
 });
 
+test("tools: get_capture の nth検査（既定0・0〜999のみ・負と1000超は拒否）", async () => {
+  const deps: ToolDeps = { config: testConfig(), audit: createAudit("/dev/null", fixedClock), backend: createFakeBackend() };
+  await assert.rejects(() => callTool("get_capture", { origin: "https://example.com", name: "Authorization", nth: -1 }, deps), /0〜999/, "負は拒否");
+  await assert.rejects(() => callTool("get_capture", { origin: "https://example.com", name: "Authorization", nth: 1000 }, deps), /0〜999/, "1000超は拒否");
+  await assert.rejects(() => callTool("get_capture", { origin: "https://example.com", name: "Authorization", nth: 1.5 }, deps), /0〜999/, "非整数は拒否");
+  const r = await callTool("get_capture", { origin: "https://api.example.invalid", name: "Authorization" }, deps); // nth省略=既定0
+  assert.ok(expectString(expectRecord(r, "get_capture応答").value, "value").includes("SECRETVALUE-MARKER"), "nth省略は通る");
+  const fake = createFakeBackend();
+  fake.seen = [];
+  const deps2: ToolDeps = { config: testConfig(), audit: createAudit("/dev/null", fixedClock), backend: fake };
+  await callTool("get_capture", { origin: "https://api.example.invalid", name: "Authorization", nth: 0 }, deps2);
+  assert.ok(fake.seen.includes("get:https://api.example.invalid:Authorization:0"), "既定nth=0がbackendへ伝わる");
+});
+
 test("tools: 未知ツールはcallToolでも拒否", async () => {
   const deps: ToolDeps = { config: testConfig(), audit: createAudit("/dev/null", fixedClock), backend: createFakeBackend() };
   await assert.rejects(() => callTool("page_evaluate", {}, deps), /未知/, "存在しない工具名は拒否");
@@ -304,26 +330,36 @@ test("tools: list_captures は一覧をそのまま返す（値は乗らない�
   assert.equal(caps.length, 2);
   const first = expectRecord(caps[0], "capture1");
   assert.equal(expectString(first.origin, "origin"), "https://api.example.invalid");
-  assert.ok(!("value" in first), "list_capturesの応答にvalue欄があってはならない");
+  assert.equal(first.preflight, true, "preflight印（1件目はOPTIONSの想定）");
+  assert.equal(expectString(first.requestId, "requestId"), "r1");
+  assert.equal(expectString(first.sentAt, "sentAt"), "2026-11-29T00:00:00.100Z", "ヘッダー観測時刻");
+  const second = expectRecord(caps[1], "capture2");
+  assert.equal(second.sentAt, null, "onSendHeaders未到達の捕捉はsentAt=null（診断の主眼）");
+  assert.ok(Array.isArray(second.events), "イベント列が乗る");
+  assert.ok(!("value" in first) && !("value" in second), "list_capturesの応答にvalue欄があってはならない");
 });
 
-test("tools: get_capture はvalueを包装して返す・監査には値を書かない", async () => {
+test("tools: get_capture はvalueを包装して返す・監査には値を書かない（nth込み）", async () => {
   const logPath = join(tmp, "audit-getcap.jsonl");
   const deps: ToolDeps = { config: testConfig(), audit: createAudit(logPath, fixedClock), backend: createFakeBackend() };
-  const r = await callTool("get_capture", { origin: "https://api.example.invalid", name: "Authorization" }, deps);
-  const value = expectString(expectRecord(r, "get_capture応答").value, "value");
+  const r = await callTool("get_capture", { origin: "https://api.example.invalid", name: "Authorization", nth: 2 }, deps);
+  const rec = expectRecord(r, "get_capture応答");
+  const value = expectString(rec.value, "value");
   assert.ok(value.includes("SECRETVALUE-MARKER"), "応答には値が入る（会話に出るのはこの工具だけ）");
   assert.ok(value.includes("<hotaru-capture untrusted=\"true\">"), "包装されていること");
+  assert.equal(rec.preflight, false, "preflight印が応答に乗る");
+  assert.equal(rec.requestId, "r1", "requestIdが応答に乗る");
   const auditText = readFileSync(logPath, "utf8");
   assert.ok(!auditText.includes("SECRETVALUE-MARKER"), "監査ログに値が漏れた");
   assert.ok(auditText.includes("Authorization"), "監査ログにはヘッダー名が残る");
+  assert.ok(auditText.includes('\"nth\":2'), "監査ログにはnthが残る");
 });
 
 test("tools: get_capture のvalueはhost側captureMaxBytesで切る（拡張側とは別系統の保険）", async () => {
   const longValue = "B".repeat(70000);
   const fake = createFakeBackend();
-  fake.getCapture = async (origin: string, name: string): Promise<CaptureValue> => ({
-    origin, url: "https://api.example.invalid/", capturedAt: "2026-11-29T00:00:00.000Z", name, value: longValue, truncated: true,
+  fake.getCapture = async (origin: string, name: string, nth: number): Promise<CaptureValue> => ({
+    origin, url: "https://api.example.invalid/", capturedAt: "2026-11-29T00:00:00.000Z", requestId: "r-long", method: "GET", preflight: false, name, value: longValue, truncated: true,
   });
   const deps: ToolDeps = { config: testConfig({ captureMaxBytes: 65536 }), audit: createAudit("/dev/null", fixedClock), backend: fake };
   const r = await callTool("get_capture", { origin: "https://api.example.invalid", name: "Authorization" }, deps);
@@ -335,13 +371,13 @@ test("tools: get_capture のvalueはhost側captureMaxBytesで切る（拡張側�
 
 // ============ 7. mcp ============
 
-test("mcp: initialize は tools 能力のみ・SERVER_INFO は hotaru 0.1.0", async () => {
+test("mcp: initialize は tools 能力のみ・SERVER_INFO は hotaru 0.2.0", async () => {
   const deps: ToolDeps = { config: testConfig(), audit: createAudit("/dev/null", fixedClock), backend: createFakeBackend() };
   const r = await handleRpcMessage({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }, deps);
   if (!isRpcOk(r)) throw fail("initialize応答");
   const result = expectRecord(r.result, "initialize result");
   assert.equal(expectString(expectRecord(result.serverInfo, "serverInfo").name, "name"), "hotaru");
-  assert.equal(expectString(expectRecord(result.serverInfo, "serverInfo").version, "version"), "0.1.0");
+  assert.equal(expectString(expectRecord(result.serverInfo, "serverInfo").version, "version"), "0.2.0");
   assert.equal(expectString(result.protocolVersion, "protocolVersion"), SUPPORTED_PROTOCOL);
   assert.ok(!("resources" in expectRecord(result.capabilities, "capabilities")), "resources能力は出さない");
 });
@@ -460,9 +496,10 @@ const loadGuards = (): Record<string, (...a: unknown[]) => unknown> => {
 
 test("guards: API面（純関数群の一括公開・browser API不使用・importなし・決定的）", () => {
   const g = loadGuards();
-  for (const key of ["msg", "originOf", "requireCaptureOrigin", "requireHeaderName", "sameHeaderName"]) {
+  for (const key of ["msg", "originOf", "requireCaptureOrigin", "requireHeaderName", "requireNth", "sameHeaderName"]) {
     assert.equal(typeof g[key], "function", `公開鍵 ${key} がある`);
   }
+  assert.ok(guardsSrc.includes("NTH_GUIDE"), "nth案内文言がある");
   assert.ok(guardsSrc.includes("globalThis.hotaruGuards"), "globalThisへの一括公開がある");
   assert.ok(!guardsSrc.includes("browser."), "browser APIを触らない純関数のみ");
   assert.ok(!/^import /m.test(guardsSrc), "依存ゼロ（importしない）");
@@ -502,6 +539,19 @@ test("guards: requireHeaderName — RFC 7230トークン字種・sameHeaderName 
   assert.equal(same("Authorization", "Cookie"), false);
 });
 
+test("guards: requireNth — 未指定は既定0・0〜999のみ通過（v0.2.0）", () => {
+  const g = loadGuards();
+  const reqNth = (raw: unknown): unknown => (g.requireNth as (x: unknown) => unknown)(raw);
+  assert.equal(reqNth(undefined), 0, "未指定は0（最新）");
+  assert.equal(reqNth(null), 0, "nullも0扱い");
+  assert.equal(reqNth(0), 0);
+  assert.equal(reqNth(999), 999, "上限値は通る");
+  assert.throws(() => reqNth(-1), /0〜999/, "負は拒否");
+  assert.throws(() => reqNth(1000), /0〜999/, "1000超は拒否");
+  assert.throws(() => reqNth(1.5), /0〜999/, "非整数は拒否");
+  assert.throws(() => reqNth("0"), /0〜999/, "文字列は拒否");
+});
+
 // ============ 10. 拡張の静的検査（background.js・manifest） ============
 
 test("拡張: manifest はwebRequest+nativeMessaging・host_permissions全origin・incognito不可視・data_collection申告", () => {
@@ -515,7 +565,7 @@ test("拡張: manifest はwebRequest+nativeMessaging・host_permissions全origin
   const dcp = expectRecord(gecko.data_collection_permissions, "data_collection_permissions");
   const req = dcp.required;
   if (!Array.isArray(req) || !req.includes("browsingActivity")) throw fail("browsingActivity申告");
-  assert.equal(m.version, "0.1.0");
+  assert.equal(m.version, "0.2.0");
 });
 
 test("拡張: background.scripts は guards→background の順", () => {
@@ -524,11 +574,14 @@ test("拡張: background.scripts は guards→background の順", () => {
   assert.deepEqual(scripts, ["guards.js", "background.js"], "guards.jsが先に読み込まれる");
 });
 
-test("拡張: onSendHeaders はhttp/https全originの観測・requestHeaders付きで登録", () => {
+test("拡張: 5イベントともhttp/https全originで登録・onSendHeadersのみrequestHeaders付き（v0.2.0全イベント診断）", () => {
   const bg = readFileSync(join(ROOT, "extension", "background.js"), "utf8");
-  assert.ok(bg.includes("browser.webRequest.onSendHeaders.addListener"), "観測listenerの登録がある");
+  for (const ev of ["onBeforeRequest", "onSendHeaders", "onResponseStarted", "onCompleted", "onErrorOccurred"]) {
+    assert.ok(bg.includes(`browser.webRequest.${ev}.addListener`), `${ev} の観測listener登録がある`);
+  }
   assert.ok(bg.includes('{ urls: ["http://*/*", "https://*/*"] }'), "filterはhttp/https全origin");
-  assert.ok(bg.includes('"requestHeaders"'), "requestHeadersオプション付き");
+  assert.ok(bg.includes('"requestHeaders"'), "requestHeadersオプション付き（onSendHeadersのみ）");
+  assert.ok(bg.includes("HOTARU_FILTER"), "filterを定数共有している");
 });
 
 test("拡張: disk書込なし・メモリ上限の定数・OFFでも観測は続く", () => {
@@ -539,8 +592,21 @@ test("拡張: disk書込なし・メモリ上限の定数・OFFでも観測は�
   assert.ok(bg.includes("MAX_PAIRS = 40"), "1リクエスト保持対数の上限");
   assert.ok(bg.includes("MAX_VALUE_CHARS = 16384"), "1value字数の上限");
   assert.ok(bg.includes("maxOrigins = 100"), "origin保持件数の既定");
+  assert.ok(bg.includes("keepPerOrigin = 3"), "origin毎保持件数の既定（v0.2.0）");
+  assert.ok(bg.includes("MAX_REQ_INDEX = 500"), "requestId突合索引の上限（v0.2.0）");
+  assert.ok(bg.includes("MAX_EVENTS = 12"), "イベント列の上限（v0.2.0）");
   // 観測はtop-level登録（ON/OFFトグルに依らない。OFFの間のリクエストもON後に読める）
   assert.ok(bg.indexOf("browser.webRequest.onSendHeaders.addListener") < bg.indexOf("browser.action.onClicked.addListener"), "top-levelで先に登録");
+});
+
+test("拡張: preflight印（OPTIONSまたはAccess-Control-Request-Method）とrequestId突合がある（v0.2.0）", () => {
+  const bg = readFileSync(join(ROOT, "extension", "background.js"), "utf8");
+  assert.ok(bg.includes("access-control-request-method"), "CORSプリフライト検知ヘッダーの照合がある");
+  assert.ok(bg.includes('"OPTIONS"'), "OPTIONSメソッドでのpreflight判定がある");
+  assert.ok(bg.includes("reqIndex"), "requestId突合索引がある");
+  assert.ok(bg.includes('rec.preflight = preflight'), "捕捉記録へのpreflight書き込みがある");
+  assert.ok(bg.includes("sentAt"), "ヘッダー観測時刻（sentAt）欄がある");
+  assert.ok(bg.includes("nth"), "get_capture の nth選択子がある");
 });
 
 test("拡張: list_captures は値を出さない形・get_capture のみがvalueを返す", () => {
@@ -561,7 +627,7 @@ test("xpi: build は manifest guards background icons の4件・自己検証を�
   const outPath = buildExtensionXpi(ROOT, join(tmp, "xpi-test"));
   const records = readCentralDirectory(readFileSync(outPath));
   assert.deepEqual(records.map((r) => r.name).sort(), ["background.js", "guards.js", "icons/icon.svg", "manifest.json"]);
-  assert.ok(outPath.endsWith("hotaru-0.1.0.xpi"), "xpi名はhotaru-<version>");
+  assert.ok(outPath.endsWith("hotaru-0.2.0.xpi"), "xpi名はhotaru-<version>");
 });
 
 test("xpi: verifyStored は実際の格納データとCRCまで一致を検査する", () => {

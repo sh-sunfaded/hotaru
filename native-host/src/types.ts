@@ -7,13 +7,28 @@
  * as断言の代わりにここで絞り込んだ型だけを下流に流す（rinka types.ts と同じ規約）。
  */
 
-/** list_captures の1件（値は絶対に乗らない。headerNames は捕捉側の実名のまま）。 */
+/** 捕捉1件のイベント列（v0.2.0診断。どのwebRequestイベントまで届いたか。statusは応答系のみ、noteはerrorのみ）。 */
+export type CaptureEvent = {
+  event: string;
+  ts: string; // ISO 8601
+  status?: number;
+  note?: string;
+};
+
+/** list_captures の1件（値は絶対に乗らない。headerNames は捕捉側の実名のまま）。
+ *  v0.2.0: requestId/method/type/sentAt/preflight/events を追加（全イベント診断・preflight印）。 */
 export type CaptureSummary = {
   origin: string;
   url: string;
-  capturedAt: string; // ISO 8601
+  requestId: string;
+  method: string;
+  type: string;
+  capturedAt: string; // ISO 8601（最初のイベント時刻）
+  sentAt: string | null; // onSendHeaders到達時刻（ヘッダー観測が無ければnull）
+  preflight: boolean;
   headerNames: string[];
   pairCount: number;
+  events: CaptureEvent[];
 };
 
 /** get_capture の応答（valueが会話に出るのはこの工具だけ。包装は tools.ts の wrapUntrusted）。 */
@@ -21,6 +36,9 @@ export type CaptureValue = {
   origin: string;
   url: string;
   capturedAt: string; // ISO 8601
+  requestId: string;
+  method: string;
+  preflight: boolean;
   name: string; // 捕捉側の実名（HTTP/2の小文字等そのまま）
   value: string;
   truncated: boolean;
@@ -39,22 +57,40 @@ export type Backend = {
 export const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** CaptureSummary は5欄とも検査（fail-closed。応答は信頼しない）。 */
+/** 捕捉1件のイベント（fail-closed。status/noteは任意欄）。 */
+export const isCaptureEvent = (v: unknown): v is CaptureEvent =>
+  isRecord(v) &&
+  typeof v.event === "string" &&
+  typeof v.ts === "string" &&
+  (v.status === undefined || typeof v.status === "number") &&
+  (v.note === undefined || typeof v.note === "string");
+
+/** CaptureSummary は全欄とも検査（fail-closed。応答は信頼しない）。 */
 export const isCaptureSummary = (v: unknown): v is CaptureSummary =>
   isRecord(v) &&
   typeof v.origin === "string" &&
   typeof v.url === "string" &&
+  typeof v.requestId === "string" &&
+  typeof v.method === "string" &&
+  typeof v.type === "string" &&
   typeof v.capturedAt === "string" &&
+  (typeof v.sentAt === "string" || v.sentAt === null) &&
+  typeof v.preflight === "boolean" &&
   Array.isArray(v.headerNames) &&
   v.headerNames.every((n) => typeof n === "string") &&
-  typeof v.pairCount === "number";
+  typeof v.pairCount === "number" &&
+  Array.isArray(v.events) &&
+  v.events.every(isCaptureEvent);
 
-/** CaptureValue は6欄とも検査（fail-closed）。 */
+/** CaptureValue は全欄とも検査（fail-closed）。 */
 export const isCaptureValue = (v: unknown): v is CaptureValue =>
   isRecord(v) &&
   typeof v.origin === "string" &&
   typeof v.url === "string" &&
   typeof v.capturedAt === "string" &&
+  typeof v.requestId === "string" &&
+  typeof v.method === "string" &&
+  typeof v.preflight === "boolean" &&
   typeof v.name === "string" &&
   typeof v.value === "string" &&
   typeof v.truncated === "boolean";

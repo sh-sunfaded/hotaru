@@ -15,7 +15,7 @@ import type { ToolDeps } from "./tools.ts";
 import { isRecord } from "./types.ts";
 
 export const SUPPORTED_PROTOCOL = "2025-06-18";
-export const SERVER_INFO = { name: "hotaru", version: "0.1.0" }; // v0.1.0: 初版。list_captures/get_capture の2工具（仕様会議第1回）
+export const SERVER_INFO = { name: "hotaru", version: "0.2.0" }; // v0.2.0: 全イベント診断・preflight印・origin毎N件保持（仕様会議第2回）
 
 export type RpcOk = { jsonrpc: "2.0"; id: unknown; result: Record<string, unknown> };
 export type RpcErr = { jsonrpc: "2.0"; id: unknown; error: { code: number; message: string } };

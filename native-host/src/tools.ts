@@ -37,14 +37,14 @@ export const TOOLS: ToolDef[] = [
   {
     name: "list_captures",
     description:
-      "捕捉済みoriginの一覧を返します（origin・直近リクエストURL・捕捉時刻・ヘッダー名一覧・対数。新しい順）。ヘッダー値は一切出ません。get_captureで読むoriginとヘッダー名の調査に使います。" +
+      "捕捉済みリクエストの一覧を返します（origin・URL・requestId・method・type・捕捉時刻・ヘッダー観測時刻・preflight印・ヘッダー名一覧・対数・イベント列。origin毎に直近N件（既定3件）を新しい順で保持）。ヘッダー値は一切出ません。イベント列はwebRequestの5イベント（onBeforeRequest/onSendHeaders/onResponseStarted/onCompleted/onErrorOccurred）のどこまで届いたかの診断で、get_captureで読むリクエスト（origin+nth）とヘッダー名の調査に使います。" +
       UNTRUSTED_NOTE,
     inputSchema: { type: "object", properties: {} },
   },
   {
     name: "get_capture",
     description:
-      "originとヘッダー名を指定し、そのoriginの直近リクエストからヘッダーの最新値を1つ返します（大小無視照合・捕捉側の実名も返る）。値はメモリのみに保持され（disk書込なし・browser再起動で消える）、会話に出るのはこの工具の応答だけです。監査ログにはoriginとヘッダー名のみ残ります。" +
+      "originとヘッダー名を指定し、そのoriginの捕捉からヘッダーの値を1つ返します（大小無視照合・捕捉側の実名も返る）。nth（既定0=最新）で同じoriginの古い捕捉を選べます（0始まり・list_capturesの新しい順）。値はメモリのみに保持され（disk書込なし・browser再起動で消える）、会話に出るのはこの工具の応答だけです。監査ログにはoriginとヘッダー名とnthのみ残ります。" +
       EXPOSURE_NOTE +
       UNTRUSTED_NOTE,
     inputSchema: {
@@ -52,6 +52,7 @@ export const TOOLS: ToolDef[] = [
       properties: {
         origin: { type: "string", description: "origin（scheme://host:port の形。パス・クエリ無し。2048字上限）" },
         name: { type: "string", description: "ヘッダー名（1〜100字・RFC 7230トークン字種。例: Authorization）" },
+        nth: { type: "integer", description: "同じoriginの何番目の捕捉を読むか（既定0=最新・0〜999。list_capturesの新しい順で0始まり）" },
       },
       required: ["origin", "name"],
     },
@@ -109,9 +110,18 @@ export const requireHeaderName = (raw: unknown): string => {
   return raw;
 };
 
+/** get_capture の nth 検査（v0.2.0。未指定=0=最新。0〜999の整数）。 */
+export const requireNth = (raw: unknown): number => {
+  if (raw === undefined || raw === null) return 0;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0 || raw > 999) {
+    throw new Error("nth は0〜999の整数で指定してください（既定0=最新。list_captures の捕捉は新しい順で0始まり）");
+  }
+  return raw;
+};
+
 export type ValidatedTool =
   | { tool: "list_captures" }
-  | { tool: "get_capture"; origin: string; name: string };
+  | { tool: "get_capture"; origin: string; name: string; nth: number };
 
 export const validateToolArgs = (name: string, rawArgs: unknown): ValidatedTool => {
   const args = isRecord(rawArgs) ? rawArgs : {};
@@ -121,7 +131,7 @@ export const validateToolArgs = (name: string, rawArgs: unknown): ValidatedTool 
   }
 
   if (name === "get_capture") {
-    return { tool: "get_capture", origin: requireCaptureOrigin(args.origin), name: requireHeaderName(args.name) };
+    return { tool: "get_capture", origin: requireCaptureOrigin(args.origin), name: requireHeaderName(args.name), nth: requireNth(args.nth) };
   }
 
   throw new Error(`未知のツールです: ${name}`);
@@ -139,14 +149,17 @@ export const callTool = async (name: string, rawArgs: unknown, deps: ToolDeps): 
     return { captures: r.captures };
   }
 
-  // 監査: 家規5のhotaru版。ヘッダー値（Bearer等）は絶対に書かない（originと名前のみ）
-  deps.audit.record("get_capture", { origin: v.origin, name: v.name });
-  const r = await deps.backend.getCapture(v.origin, v.name);
+  // 監査: 家規5のhotaru版。ヘッダー値（Bearer等）は絶対に書かない（originと名前とnthのみ）
+  deps.audit.record("get_capture", { origin: v.origin, name: v.name, nth: v.nth });
+  const r = await deps.backend.getCapture(v.origin, v.name, v.nth);
   // valueはhost側の唯一のバイト上限点（拡張側の字数上限とは別系統の保険）。包装して返す
   return {
     origin: r.origin,
     url: r.url,
     capturedAt: r.capturedAt,
+    requestId: r.requestId,
+    method: r.method,
+    preflight: r.preflight,
     name: r.name,
     truncated: r.truncated,
     value: wrapUntrusted(truncateBytes(r.value, deps.config.captureMaxBytes)),

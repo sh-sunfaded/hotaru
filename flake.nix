@@ -16,7 +16,7 @@
         # を出す。現状は素形として `nix build` でテストが走るに留める。
         packages.hotaru = pkgs.stdenv.mkDerivation {
           pname = "hotaru";
-          version = "0.1.0";
+          version = "0.2.0";
           src = ./.;
           buildInputs = [ nodejs ];
           dontBuild = false;

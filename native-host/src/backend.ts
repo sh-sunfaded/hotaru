@@ -82,8 +82,8 @@ export const createAddonBackend = (send: (o: Record<string, unknown>) => void): 
       return { captures };
     },
 
-    getCapture: async (origin: string, name: string): Promise<CaptureValue> => {
-      const r = await callRecord("captures/get", { origin, name }, "hotaru: fail-closed（捕捉値を取得できません）");
+    getCapture: async (origin: string, name: string, nth: number): Promise<CaptureValue> => {
+      const r = await callRecord("captures/get", { origin, name, nth }, "hotaru: fail-closed（捕捉値を取得できません）");
       if (!isCaptureValue(r)) throw new Error("hotaru: fail-closed（捕捉値の応答形が不正です）");
       return r;
     },
