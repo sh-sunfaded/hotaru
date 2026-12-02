@@ -1,6 +1,6 @@
 /**
  * hotaru native-host — Firefox (Native Messaging) が spawn する host の入口。
- * rinka index.ts の小型版（mode通知は無い。cfg は保持上限 maxOrigins の1つだけ）。
+ * rinka index.ts の小型版（mode通知は無い。cfg は保持上限 maxOrigins・keepPerOrigin の2つだけ）。
  *
  * 起動の流れ:
  *   1. validateEnvironment（token 0600 検査・未知env拒否）
@@ -8,7 +8,7 @@
  *      （stdout へはフレームのみを返す）
  *   3. HTTPサーバを 127.0.0.1 で listen
  *   4. listen 後、stdout に {t:"ready", port} をフレーム送信（アドオンがバッジを点灯）
- *   5. {t:"cfg", maxOrigins} を送る（HOTARU_MAX_ORIGINS。アドオン側で防御クランプ）
+ *   5. {t:"cfg", maxOrigins, keepPerOrigin} を送る（HOTARU_MAX_ORIGINS / HOTARU_KEEP_PER_ORIGIN。アドオン側で防御クランプ）
  *   6. stdin 終端（アドオン切断=Firefoxがkill）または SIGTERM で server.close + exit 0
  *
  * 注意: stdout は Native Messaging 専用。ログは一切 stdout に書かない（stderr のみ）。
@@ -51,8 +51,8 @@ const main = async (): Promise<void> => {
 
   // ==== 準備完了をアドオンに伝える ====
   send({ t: "ready", port: running.port });
-  // 拡張側のorigin保持上限を渡す（HOTARU_MAX_ORIGINS。アドオン側で防御クランプ）
-  send({ t: "cfg", maxOrigins: config.maxOrigins });
+  // 拡張側の保持上限を渡す（HOTARU_MAX_ORIGINS / HOTARU_KEEP_PER_ORIGIN。アドオン側で防御クランプ）
+  send({ t: "cfg", maxOrigins: config.maxOrigins, keepPerOrigin: config.keepPerOrigin });
 
   const shutdown = (code: number): void => {
     if (shuttingDown) return;

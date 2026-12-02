@@ -59,6 +59,18 @@ function requireHeaderName(raw) {
   return raw;
 }
 
+var NTH_GUIDE =
+  "nth は0〜999の整数で指定してください（既定0=最新。list_captures の捕捉は新しい順で0始まり）";
+
+/** get_capture の nth引数検査（v0.2.0。origin毎の捕捉が複数件になったための選択子）。 */
+function requireNth(raw) {
+  if (raw === undefined || raw === null) return 0;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0 || raw > 999) {
+    throw new Error(NTH_GUIDE);
+  }
+  return raw;
+}
+
 /** ヘッダー名の大小無視照合（HTTP/2は小文字で来る。捕捉側の実名を尊重しつつ照合は大文字無視）。 */
 function sameHeaderName(a, b) {
   return typeof a === "string" && typeof b === "string" && a.toLowerCase() === b.toLowerCase();
@@ -67,9 +79,11 @@ function sameHeaderName(a, b) {
 globalThis.hotaruGuards = {
   ORIGIN_GUIDE,
   HEADER_GUIDE,
+  NTH_GUIDE,
   msg,
   originOf,
   requireCaptureOrigin,
   requireHeaderName,
+  requireNth,
   sameHeaderName,
 };
