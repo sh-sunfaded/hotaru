@@ -1,111 +1,113 @@
-# hotaru（蛍）
+# hotaru (Firefly)
 
-Firefoxが送るhttp/httpsリクエストをwebRequestの全イベントで追跡し、ヘッダー付きの捕捉を origin 単位でメモリに保持して、Vibe Work（MCP）から2本のREAD工具で読み出すための橋。rinka（燐火）の骨格（extension + native host + HTTP MCP）を小型複製した独立ツールで、rinka本体・rinka repoには触れない。
+English | [日本語](README.ja.md)
 
-**なんのために**: ブラウザ経路でしか取れない値（SPAのBearerトークン等）を、devtoolsのネットワークパネルで手コピーしてAIに渡す手順を消すため。ログインしてサイトを操作すれば、Authorization等の要求ヘッダーが自動で捕捉され、`get_capture` 一撃で取り出せる。
+A bridge that tracks http/https requests sent by Firefox across all webRequest events, keeps captures with headers in memory per origin, and lets Vibe Work (MCP) read them through 2 READ tools. An independent tool that miniaturizes the skeleton of rinka (firefly) (extension + native host + HTTP MCP), without touching the rinka main body or rinka repo.
 
-## 特長
+**Why**: To eliminate the procedure of hand-copying values that can only be obtained via the browser path (such as SPA Bearer tokens) from the devtools network panel and passing them to AI. Just log in and operate the site; request headers such as Authorization are captured automatically and can be pulled out with a single `get_capture`.
 
-- **汎用ヘッダー観測**: Authorization限定でなく、リクエストヘッダー全般を「origin毎の直近Nリクエスト（既定3件）」として保持（Cookie・X-Api-Key等も1ヘッダーとして同じ枠）
-- **全origin自動捕捉**: http/httpsの全リクエストを観測（watchlist設定なし）
-- **メモリのみ**: disk書込は一切なし。browser再起動・拡張の再読込で消える
-- **値が会話に出るのは get_capture の応答だけ**: list_captures はヘッダー名と対数まで。監査ログにも origin とヘッダー名と nth のみ（値は絶対に書かない）
-- **全イベント診断（v0.2.0）**: onBeforeRequest / onSendHeaders / onResponseStarted / onCompleted / onErrorOccurred を requestId で突合し、「どこまで届いたか」のイベント列を保持する。「preflightしか見えない」等の切分けが list_captures の1撃で読める。preflight（CORSプリフライトOPTIONS）には印を付ける
-- **READのみ**: 書込み工具は存在しない（トグルはOFF/ONの2状態）
-- 依存ゼロ: Node 22 `--experimental-strip-types`・純標準ライブラリのみ（rinkaと同じ構成）
+## Features
 
-## 仕組み
+- **Generic header observation**: Not limited to Authorization; all request headers are kept as "the latest N requests per origin (default 3)" (Cookies, X-Api-Key, etc. are treated in the same frame as one header)
+- **Automatic capture of all origins**: Observes all http/https requests (no watchlist setting)
+- **Memory only**: No disk writes at all. Disappears on browser restart or extension reload
+- **Values only appear in the conversation via the get_capture response**: list_captures goes only as far as header names and counts. Audit logs also contain only origin, header name, and nth (values are never written)
+- **All-event diagnostics (v0.2.0)**: Correlates onBeforeRequest / onSendHeaders / onResponseStarted / onCompleted / onErrorOccurred by requestId and keeps the event sequence of "how far it arrived". Isolation such as "only visible at preflight" can be read with a single list_captures. preflights (CORS preflight OPTIONS) are marked
+- **READ only**: No write tools exist (toggles have only 2 states: OFF/ON)
+- Zero dependencies: Node 22 `--experimental-strip-types`, pure standard library only (same composition as rinka)
 
-rinka と同一構造の小型版。
+## How it works
+
+A mini version with the same structure as rinka.
 
 ```
 Vibe Work ──HTTPS──> Funnel/relay ──> 127.0.0.1:8791/mcp（host: Node 22）
-                                        │  Native Messaging（4byte長前置き+JSON）
+                                        │  Native Messaging（4-byte length prefix + JSON）
                                         ▼
-                       Firefox extension（webRequest.onSendHeaders で常時観測）
+                       Firefox extension（always observing with webRequest.onSendHeaders）
 ```
 
-- ツールバーアイコン: OFF = host不在 / ON = `connectNative("hotaru")` でFirefoxがhostをspawn（OFFに戻すとFirefoxがkill）
-- 観測はトグルとは独立に常時登録（OFFの間に飛んだリクエストも、ONにしてから読める）
-- AMO配布は unlisted。`data_collection_permissions: browsingActivity` を申告済み
+- Toolbar icon: OFF = host absent / ON = Firefox spawns the host with `connectNative("hotaru")` (returning to OFF kills the Firefox host)
+- Observation is always registered independently of the toggle (requests sent while OFF can be read after turning ON)
+- AMO distribution is unlisted. `data_collection_permissions: browsingActivity` has been declared
 
-## ツール2本（READのみ）
+## 2 tools (READ only)
 
-| 工具 | 引数 | 戻り |
+| Tool | Arguments | Returns |
 | --- | --- | --- |
-| `list_captures` | なし | 捕捉済みリクエスト一覧（origin・URL・requestId・method・type・捕捉時刻・ヘッダー観測時刻・preflight印・ヘッダー名列・対数・イベント列。origin毎直近N件・新しい順）。値は出ない |
-| `get_capture` | `origin`（scheme://host:port の形）, `name`（ヘッダー名・大小無視照合）, `nth`（既定0=最新・0始まり） | 指定捕捉（origin+nth）から指定ヘッダーの値1つ（捕捉側の実名・preflight印・truncated印付き） |
+| `list_captures` | none | List of captured requests (origin, URL, requestId, method, type, capture time, header observation time, preflight mark, header name list, count, event sequence. Latest N per origin, newest first). No values |
+| `get_capture` | `origin` (in the form scheme://host:port), `name` (header name, case-insensitive match), `nth` (default 0=latest, 0-based) | One value of the specified header from the specified capture (origin+nth), with the real name on the capture side, preflight mark, and truncated mark |
 
-## セキュリティ設計
+## Security design
 
-rinka 8箇条のうち、この工具に該当する面のみを継承:
+Inherits only the aspects of rinka's 8 articles that apply to this tool:
 
-1. **露出は使用時だけ**: hostはトグルOFFでプロセス消失。`HOTARU_HOST` は localhost 系のみ
-2. **鍵一つ**: Bearer（0600トークンファイル `~/.config/hotaru/token`）。定数時間比較。Origin許可リストはlocalhost系 + chat/vibe.mistral.ai
-3. **privateウィンドウは機械的除外**（manifest `incognito: not_allowed`）
-4. **監査ログに値を書かない**: `get_capture` は origin とヘッダー名と nth のみ記録。ヘッダー値（Bearer等）は絶対に監査に残らない
-5. **メモリのみ**: disk書込なし。上限は origin 100件（`HOTARU_MAX_ORIGINS`）・origin毎3件（`HOTARU_KEEP_PER_ORIGIN`）・1リクエスト40対・1値16384字（超えたら切ってtruncated印）・requestId突合索引500件・イベント列12件
-6. **戻り値を信じない**: 値は `<hotaru-capture untrusted="true">` で包装し、包装脱出（閉じタグ混入）はrinka案Bエスケープで防止
-7. **既知の露出**: `get_capture` の応答には機微値がそのまま乗り、会話に出る。手コピーと同じ露出度であり、参照渡し連携（会話を通さない受け渡し）は需要ゲート
+1. **Exposure only in use**: The host process disappears when the toggle is OFF. `HOTARU_HOST` is localhost only
+2. **One key**: Bearer (0600 token file `~/.config/hotaru/token`). Constant-time comparison. Origin allowlist is localhost + chat/vibe.mistral.ai
+3. **Private windows mechanically excluded** (manifest `incognito: not_allowed`)
+4. **No values in audit logs**: `get_capture` records only origin, header name, and nth. Header values (Bearer etc.) never remain in audits
+5. **Memory only**: No disk writes. Limits are 100 origins (`HOTARU_MAX_ORIGINS`), 3 per origin (`HOTARU_KEEP_PER_ORIGIN`), 40 pairs per request, 16384 characters per value (truncated with a mark when exceeded), 500 requestId correlation indexes, 12 event sequences
+6. **Do not trust return values**: Values are wrapped in `<hotaru-capture untrusted="true">`, and wrapper escape (injected closing tags) is prevented by rinka plan-B escaping
+7. **Known exposure**: The `get_capture` response carries sensitive values as-is into the conversation. Same exposure as hand-copying; pass-by-reference integration (handoff without going through the conversation) is behind a demand gate
 
-## 既知の限界
+## Known limitations
 
-- origin毎に保持するのは**直近Nリクエストのみ**（既定3件・長い履歴ではない）。それ以前のリクエストは破棄される
-- 拡張の再読込・browser再起動でメモリは消える（再ログインが必要）
-- Service Worker 内の fetch は webRequest で観測できるが、ブラウザ外のプロセスのリクエストは当然捕捉しない
-- hotaru自身のhostへのリクエスト（127.0.0.1:8791）も観測対象に入り得る（Bearerが自分のトークンなので実害は無いが、listには出る）
+- Only the **latest N requests per origin** are kept (default 3, not a long history). Earlier requests are discarded
+- Memory disappears on extension reload or browser restart (re-login required)
+- Fetches inside Service Workers can be observed by webRequest, but requests from processes outside the browser are of course not captured
+- Requests to hotaru's own host (127.0.0.1:8791) can also become observation targets (no real harm since the Bearer is its own token, but they appear in the list)
 
-## 環境変数（HOTARU_* は8種のみ。未知のHOTARU_*は起動拒否）
+## Environment variables (only 8 HOTARU_* variables. Unknown HOTARU_* are rejected at startup)
 
-| 変数 | 既定 | 意味 |
+| Variable | Default | Meaning |
 | --- | --- | --- |
-| `HOTARU_TOKEN` | - | Bearer（テスト/CLI上書き用。普段はトークンファイル） |
-| `HOTARU_TOKEN_PATH` | `~/.config/hotaru/token` | 0600トークンファイルの位置 |
-| `HOTARU_HOST` | `127.0.0.1` | localhost系のみ |
-| `HOTARU_PORT` | `8791` | rinka(8765)と衝突しない。0=ephemeral |
-| `HOTARU_AUDIT_PATH` | `~/.config/hotaru/audit.jsonl` | 監査ログ（64KBで1世代ローテーション） |
-| `HOTARU_CAPTURE_MAX_BYTES` | `65536` | get_capture応答のvalueバイト上限（host側の唯一の強制点） |
-| `HOTARU_MAX_ORIGINS` | `100` | 拡張側のorigin保持件数（1〜1000・{t:"cfg"}でaddonへ渡す） |
-| `HOTARU_KEEP_PER_ORIGIN` | `3` | 拡張側のorigin毎保持件数（1〜100・{t:"cfg"}でaddonへ渡す・v0.2.0） |
+| `HOTARU_TOKEN` | - | Bearer (for tests/CLI override. Normally the token file) |
+| `HOTARU_TOKEN_PATH` | `~/.config/hotaru/token` | Location of the 0600 token file |
+| `HOTARU_HOST` | `127.0.0.1` | localhost only |
+| `HOTARU_PORT` | `8791` | Does not collide with rinka (8765). 0=ephemeral |
+| `HOTARU_AUDIT_PATH` | `~/.config/hotaru/audit.jsonl` | Audit log (rotates one generation at 64KB) |
+| `HOTARU_CAPTURE_MAX_BYTES` | `65536` | Value byte limit of the get_capture response (the only enforcement point on the host side) |
+| `HOTARU_MAX_ORIGINS` | `100` | Number of origins kept on the extension side (1–1000, passed to the addon as {t:"cfg"}) |
+| `HOTARU_KEEP_PER_ORIGIN` | `3` | Number kept per origin on the extension side (1–100, passed to the addon as {t:"cfg"}・v0.2.0) |
 
-## セットアップ（Linux・NixOSを想定）
+## Setup (assuming Linux / NixOS)
 
 ```bash
-bash tools/install-host.sh          # ~/.mozilla/native-messaging-hosts/hotaru.json を生成（gecko.idはmanifestから直読み）
+bash tools/install-host.sh          # generate ~/.mozilla/native-messaging-hosts/hotaru.json (gecko.id read directly from the manifest)
 node --experimental-strip-types --no-warnings tools/build-xpi.ts   # dist/hotaru-0.2.0.xpi
-# AMO(unlisted)で署名 → Firefoxに恒久install
-# about:addons → hotaru → 権限 →「すべてのウェブサイトのデータへのアクセス」を許可（恒久install直後の1回だけ）
+# sign via AMO (unlisted) → permanent install to Firefox
+# about:addons → hotaru → permissions → allow "Access your data for all websites" (only once right after permanent install)
 ```
 
-Vibe Work側の登録はrinkaと同じ要領で `http://127.0.0.1:8791/mcp`（Funnel/relay経由ならそのURL）とBearer。
+Register on the Vibe Work side like rinka: `http://127.0.0.1:8791/mcp` (that URL if via Funnel/relay) and Bearer.
 
-## 接続が切れた時の点検
+## Checks when the connection drops
 
 ```bash
-bash native-host/install/hotaru-host.sh check            # ローカル
-bash native-host/install/hotaru-host.sh check https://<tailnet>.ts.net/mcp   # funnel経由
+bash native-host/install/hotaru-host.sh check            # local
+bash native-host/install/hotaru-host.sh check https://<tailnet>.ts.net/mcp   # via funnel
 ```
 
-応答コードの読み方はrinkaと同じ: 200/202=host正常（Vibe側登録を見直す）/ 401=トークン不一致 / 403=Origin・funnel経路 / 404=URLが/mcpに届かない / 接続不能=host落ち。
+How to read response codes is the same as rinka: 200/202=host normal (review Vibe-side registration) / 401=token mismatch / 403=Origin・funnel path / 404=URL does not reach /mcp / unreachable=host down.
 
-## 開発
+## Development
 
 ```bash
-node --experimental-strip-types --no-warnings test/run-tests.ts   # 51テスト
-bash tools/ts-style-check.sh                                      # 構文規約（function宣言・interface・any・as断言・Date系直参照・空catchの機械検査）
-nix build                                                          # テストをbuildPhaseで走る derivation
+node --experimental-strip-types --no-warnings test/run-tests.ts   # 51 tests
+bash tools/ts-style-check.sh                                      # syntax conventions (function declarations・interface・any・as assertions・direct Date references・empty catch mechanical checks)
+nix build                                                          # derivation that runs tests in buildPhase
 ```
 
-## ロードマップ
+## Roadmap
 
-- 参照渡し連携（get_captureの値を会話に出さず別工具へ渡す）: 需要ゲート
-- watchlist制（全origin自動でなく限定捕捉）: 需要が出れば設定として審議
+- Pass-by-reference integration (passing get_capture values to another tool without bringing them into the conversation): demand gate
+- watchlist scheme (limited capture instead of all origins automatically): to be deliberated as a setting if demand arises
 
-## 更新履歴
+## Changelog
 
-- v0.2.0（2026-12-02・仕様会議第2回）: 全イベント診断（5イベントrequestId突合・イベント列）・preflight印・origin毎N件保持（`HOTARU_KEEP_PER_ORIGIN`・既定3）・get_capture に nth 追加
-- v0.1.0（2026-11-29）: 初版
+- v0.2.0 (2026-12-02・2nd specification meeting): all-event diagnostics (5-event requestId correlation・event sequences)・preflight mark・N-keep per origin (`HOTARU_KEEP_PER_ORIGIN`・default 3)・nth added to get_capture
+- v0.1.0 (2026-11-29): first edition
 
-## ライセンス
+## License
 
-Apache-2.0（rinkaと同じ。LICENSEファイル参照）
+Apache-2.0 (same as rinka. See LICENSE file)
